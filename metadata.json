@@ -1,0 +1,6 @@
+{
+  "name": "BookFace ShapeDate · D9FMTV Hologram Camera",
+  "description": "D9FMTV holographic camera studio inside the BookFace Dancing Geometric Holohead ShapeDate app. Ingest a guest selfie, project a real-time 3D mid-air holographic avatar and interface, and audit privacy, biometric, and visual safety concerns.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
