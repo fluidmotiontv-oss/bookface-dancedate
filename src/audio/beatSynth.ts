@@ -105,10 +105,6 @@ export class HoloBeatSynth {
     return this.isPlaying;
   }
 
-  isUserSongPlaying(): boolean {
-    return this.userSongPlaying;
-  }
-
   sampleRhythm(nowMs: number): { beatPhase: number; kickEnvelope: number; barPhase: number } {
     const beatMs = 60000 / this.bpm;
     const elapsed = Math.max(0, nowMs - this.lastBeatTime);
@@ -259,6 +255,32 @@ export class HoloBeatSynth {
   clearUserSong(): void {
     this.stopUserSong(true);
     this.userBuffer = null;
+  }
+
+  isUserSongPlaying(): boolean {
+    return this.userSource !== null;
+  }
+
+  async loadAudioUrl(url: string, onEnded?: () => void): Promise<string> {
+    const ctx = await this.ensureContext();
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`Audio fetch failed: ${res.status} ${url}`);
+    const arr = await res.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arr);
+    this.stopUserSong(true);
+    this.userSongOffset = 0;
+    this.userBuffer = decoded;
+    this.stop();
+    await this.startUserSong();
+    if (this.userSource) {
+      this.userSource.loop = false;
+      this.userSource.onended = () => {
+        this.userSource = null;
+        this.userSongOffset = 0;
+        if (onEnded) onEnded();
+      };
+    }
+    return url;
   }
 
   /**
