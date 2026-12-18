@@ -96,12 +96,22 @@ export function createBookfacePedestal({
     return isPlaying;
   }
 
+  const TRACKS = ['./audio/dawn1music.mp3','./audio/peace-to-the-world.mp3','./audio/raw-power.mp3'];
+  let trackIdx = 0; // BOOKFACE_AUTO_ADVANCE
+  audioEl.loop = false;
+  audioEl.addEventListener('ended', () => {
+    trackIdx = (trackIdx + 1) % TRACKS.length;
+    setTrack(TRACKS[trackIdx]);
+    window.dispatchEvent(new CustomEvent('bookface:trackchange', { detail: { index: trackIdx, url: TRACKS[trackIdx] } }));
+  });
+
   function setTrack(url) {
     ensureAudio();
     if (activeObjectUrl && activeObjectUrl !== url) {
       URL.revokeObjectURL(activeObjectUrl);
     }
     activeObjectUrl = url.startsWith('blob:') ? url : null;
+    const i = TRACKS.indexOf(url); if (i !== -1) trackIdx = i;
     audioEl.src = url;
     audioEl.play().catch(() => {});
     isPlaying = true;
