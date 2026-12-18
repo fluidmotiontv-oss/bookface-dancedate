@@ -363,6 +363,31 @@ export default function App() {
     const synth = new HoloBeatSynth();
     beatSynthRef.current = synth;
 
+    const bookfaceTracks = [
+      './audio/dawn1music.mp3',
+      './audio/peace-to-the-world.mp3',
+      './audio/raw-power.mp3',
+    ];
+    const pedestalBridge = {
+      toggleAudio: async () => synth.toggleUserSong(),
+      setTrack: (url: string) => {
+        const startIdx = Math.max(0, bookfaceTracks.indexOf(url));
+        const advance = (idx: number) => {
+          const nextIdx = (idx + 1) % bookfaceTracks.length;
+          const nextUrl = bookfaceTracks[nextIdx];
+          window.dispatchEvent(
+            new CustomEvent('bookface:trackchange', {
+              detail: { index: nextIdx, url: nextUrl },
+            }),
+          );
+          void synth.loadAudioUrl(nextUrl, () => advance(nextIdx));
+        };
+        void synth.loadAudioUrl(url, () => advance(startIdx));
+      },
+    };
+    (window as unknown as { __bookfacePedestal?: typeof pedestalBridge }).__bookfacePedestal =
+      pedestalBridge;
+
     const engine = new HoloStageEngine(mountEl, sceneState, synth, {
       onSelectMidAirPanel: (panel) => {
         if (panel === "safety") {
