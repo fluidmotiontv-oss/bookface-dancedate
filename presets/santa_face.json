@@ -1,0 +1,9 @@
+{
+  "id": "santa",
+  "name": "Santa's Musical Face",
+  "tuningHz": 432,
+  "wireColor": "#00ffe5",
+  "nodeColor": "#ffc857",
+  "foldFreq": 8.0,
+  "domeHeight": 0.36
+}
