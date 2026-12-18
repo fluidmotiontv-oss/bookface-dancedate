@@ -23,7 +23,35 @@
     />
   </head>
   <body class="bg-[#07090F] text-slate-100 antialiased selection:bg-cyan-500/30 selection:text-cyan-100">
+    <div id="bookface-audio-hud" style="position:fixed;bottom:16px;left:16px;z-index:30;display:flex;gap:8px;align-items:center;">
+      <button id="playPauseBtn" type="button">Play</button>
+      <select id="trackSelect" aria-label="Select local track">
+        <option value="./audio/dawn1music.mp3">Dawn 1 (432 Hz)</option>
+        <option value="./audio/peace-to-the-world.mp3">Peace to the World</option>
+        <option value="./audio/raw-power.mp3">Raw Power</option>
+      </select>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script type="module">
+      const playBtn = document.getElementById('playPauseBtn');
+      const trackSelect = document.getElementById('trackSelect');
+      const syncUi = (url) => {
+        if (trackSelect && url && [...trackSelect.options].some((o) => o.value === url)) trackSelect.value = url;
+        if (playBtn) playBtn.textContent = 'Pause';
+      };
+      playBtn?.addEventListener('click', () => {
+        const ped = window.__bookfacePedestal;
+        if (!ped?.toggleAudio) return;
+        playBtn.textContent = ped.toggleAudio() ? 'Pause' : 'Play';
+      });
+      trackSelect?.addEventListener('change', (e) => {
+        const ped = window.__bookfacePedestal;
+        if (ped?.setTrack) ped.setTrack(e.target.value);
+        syncUi(e.target.value);
+      });
+      window.addEventListener('bookface:trackchange', (e) => syncUi(e.detail?.url));
+    </script>
+
   </body>
 </html>
