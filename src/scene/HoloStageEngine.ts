@@ -2,9 +2,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { HoloBeatSynth } from "../audio/beatSynth";
-import type { CameraPreset, HoloSceneState } from "../types/holo";
+import type { CameraPreset, FlowTouchZone, HoloSceneState } from "../types/holo";
 import { createHoloHeadAvatar, type HoloHeadRig } from "./holoHeadAvatar";
 import { createMidAirInterface, type MidAirInterfaceRig, type MidAirPanelAction } from "./midAirInterface";
+import { classifyFaceTouchZone } from "./musicalFaceMesh";
 import { createProjectorPedestal, type ProjectorPedestalRig } from "./projectorPedestal";
 
 const _primaryColor = new THREE.Color("#06B6D4");
@@ -12,6 +13,8 @@ const _accentColor = new THREE.Color("#F59E0B");
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
 const _pointerNdc = new THREE.Vector2();
+const _renderSize = new THREE.Vector2();
+const _flowLocalPt = new THREE.Vector3();
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
   stage: { pos: [0, 2.55, 6.1], target: [0, 2.05, 0] },
@@ -44,9 +47,11 @@ export class HoloStageEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private stereoCamera: THREE.StereoCamera;
   private controls: OrbitControls;
   private clock: THREE.Clock;
   private raycaster: THREE.Raycaster;
+  private flowRaycaster: THREE.Raycaster;
 
   private pedestal: ProjectorPedestalRig;
   private holoHead: HoloHeadRig;
@@ -61,10 +66,13 @@ export class HoloStageEngine {
   private disposed = false;
   private isContextLost = false;
   private isTransitioningCamera = false;
+  private isFlowTouching = false;
   private lastRaycastMs = 0;
   private pointerDownPos = { x: 0, y: 0 };
   private reactionImpulse = 0;
   private lastReactionNonce = 0;
+  private lastCuckooNonce = 0;
+  private lastApexNonce = 0;
 
   constructor(
     container: HTMLElement,
@@ -80,6 +88,8 @@ export class HoloStageEngine {
     this.clock = new THREE.Clock();
     this.raycaster = new THREE.Raycaster();
     this.raycaster.layers.set(1);
+    this.flowRaycaster = new THREE.Raycaster();
+    this.flowRaycaster.layers.set(2);
 
     // 1. Renderer setup (r160+ color pipeline + software WebGL guard)
     this.renderer = new THREE.WebGLRenderer({
@@ -112,10 +122,15 @@ export class HoloStageEngine {
     this.scene.environment = this.envTexture;
     pmrem.dispose();
 
-    // 3. Camera & OrbitControls
+    // 3. Camera, Stereoscopic VR Rig & OrbitControls
     this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 80);
+    this.camera.focus = initialState.vrConvergence;
     const startCam = CAMERA_PRESETS[initialState.cameraPreset];
     this.camera.position.set(...startCam.pos);
+
+    this.stereoCamera = new THREE.StereoCamera();
+    this.stereoCamera.aspect = 0.5;
+    this.stereoCamera.eyeSep = initialState.vrEyeSep;
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(...startCam.target);
@@ -163,6 +178,8 @@ export class HoloStageEngine {
     this.scene.add(this.pedestal.group);
 
     this.holoHead = createHoloHeadAvatar();
+    this.holoHead.setGeometryType(initialState.geometryType);
+    this.holoHead.setSantaMode(initialState.santaMode);
     this.scene.add(this.holoHead.group);
 
     this.midAirUi = createMidAirInterface(maxAnisotropy);
@@ -179,6 +196,7 @@ export class HoloStageEngine {
     this.renderer.domElement.addEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.addEventListener("pointerdown", this.handlePointerDown);
     this.renderer.domElement.addEventListener("pointerup", this.handlePointerUp);
+    this.renderer.domElement.addEventListener("pointercancel", this.handlePointerUp);
     this.renderer.domElement.addEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.addEventListener("webglcontextrestored", this.handleContextRestored);
 
@@ -193,11 +211,15 @@ export class HoloStageEngine {
     const presetChanged = nextState.cameraPreset !== this.state.cameraPreset;
     const geometryChanged = nextState.geometryType !== this.state.geometryType;
     const duetChanged = nextState.duetPartner?.id !== this.state.duetPartner?.id;
+    const santaChanged = nextState.santaMode !== this.state.santaMode;
 
     this.state = nextState;
 
     if (geometryChanged) {
       this.holoHead.setGeometryType(nextState.geometryType);
+    }
+    if (santaChanged) {
+      this.holoHead.setSantaMode(nextState.santaMode);
     }
     if (duetChanged) {
       this.holoHead.setDuetPartner(nextState.duetPartner);
@@ -212,7 +234,17 @@ export class HoloStageEngine {
       this.lastReactionNonce = nextState.reactionNonce;
       this.reactionImpulse = 1.0;
     }
+    if (nextState.cuckooNonce !== this.lastCuckooNonce) {
+      this.lastCuckooNonce = nextState.cuckooNonce;
+      this.holoHead.triggerCuckoo();
+    }
+    if (nextState.apexNonce !== this.lastApexNonce) {
+      this.lastApexNonce = nextState.apexNonce;
+      this.holoHead.triggerDivineApex();
+    }
 
+    this.camera.focus = nextState.vrConvergence;
+    this.stereoCamera.eyeSep = nextState.vrEyeSep;
     this.rimLight.color.set(nextState.rimColor);
     this.emitterBounce.color.set(nextState.primaryColor);
     this.midAirUi.updateData(nextState);
@@ -226,6 +258,10 @@ export class HoloStageEngine {
     this.holoHead.setSelfieTexture(texture);
   }
 
+  setReliefImageSource(source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | null): void {
+    this.holoHead.setReliefImageSource(source);
+  }
+
   private handleResize = (): void => {
     if (this.disposed) return;
     const width = Math.max(this.container.clientWidth, 300);
@@ -235,26 +271,76 @@ export class HoloStageEngine {
     this.renderer.setSize(width, height);
   };
 
-  private updatePointerNdc(e: PointerEvent): void {
+  private getRaycastCamera(e: PointerEvent): THREE.Camera {
     const rect = this.renderer.domElement.getBoundingClientRect();
-    _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+    if (this.state.stereoVr) {
+      const localX = e.clientX - rect.left;
+      const halfW = rect.width * 0.5;
+      if (localX < halfW) {
+        _pointerNdc.x = (localX / halfW) * 2 - 1;
+        return this.stereoCamera.cameraL;
+      }
+      _pointerNdc.x = ((localX - halfW) / halfW) * 2 - 1;
+      return this.stereoCamera.cameraR;
+    }
+
+    _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    return this.camera;
+  }
+
+  private probeFlowTouch(e: PointerEvent): boolean {
+    if (!this.state.flowTouch) return false;
+    const pickCam = this.getRaycastCamera(e);
+    this.flowRaycaster.setFromCamera(_pointerNdc, pickCam);
+    const hits = this.flowRaycaster.intersectObject(this.holoHead.flowTouchCollider, false);
+    if (hits.length === 0) return false;
+
+    const worldPt = hits[0].point;
+    _flowLocalPt.copy(worldPt);
+    this.holoHead.flowTouchCollider.parent?.worldToLocal(_flowLocalPt);
+    const zone: FlowTouchZone = classifyFaceTouchZone(_flowLocalPt);
+
+    this.holoHead.triggerFlowTouch(worldPt, zone);
+    const nx = THREE.MathUtils.clamp(_flowLocalPt.x / 0.6, -1, 1);
+    const ny = THREE.MathUtils.clamp(_flowLocalPt.y / 0.6, -1, 1);
+    const uvY = hits[0].uv?.y ?? (ny * 0.5 + 0.5);
+    if (this.state.tuning432Hz) {
+      this.beatSynth.play432Pulse(uvY).catch(() => {});
+    } else {
+      this.beatSynth.playFlowTouchZone(zone, nx, ny).catch(() => {});
+    }
+    return true;
   }
 
   private handlePointerMove = (e: PointerEvent): void => {
+    if (this.isFlowTouching && this.state.flowTouch) {
+      this.probeFlowTouch(e);
+      this.renderer.domElement.style.cursor = "crosshair";
+      return;
+    }
+
     const now = performance.now();
     if (now - this.lastRaycastMs < 55) return;
     this.lastRaycastMs = now;
 
-    this.updatePointerNdc(e);
-    this.raycaster.setFromCamera(_pointerNdc, this.camera);
+    const pickCam = this.getRaycastCamera(e);
+    this.raycaster.setFromCamera(_pointerNdc, pickCam);
     const hits = this.raycaster.intersectObjects(this.midAirUi.interactables, false);
     if (hits.length > 0) {
       const action = hits[0].object.userData.panelAction as MidAirPanelAction | undefined;
       this.midAirUi.setHovered(action ?? null);
       this.renderer.domElement.style.cursor = "pointer";
+      return;
+    }
+    this.midAirUi.setHovered(null);
+
+    if (this.state.flowTouch) {
+      this.flowRaycaster.setFromCamera(_pointerNdc, pickCam);
+      const faceHits = this.flowRaycaster.intersectObject(this.holoHead.flowTouchCollider, false);
+      this.renderer.domElement.style.cursor = faceHits.length > 0 ? "crosshair" : "grab";
     } else {
-      this.midAirUi.setHovered(null);
       this.renderer.domElement.style.cursor = "grab";
     }
   };
@@ -262,14 +348,25 @@ export class HoloStageEngine {
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos.x = e.clientX;
     this.pointerDownPos.y = e.clientY;
+
+    if (this.state.flowTouch && this.probeFlowTouch(e)) {
+      this.isFlowTouching = true;
+      this.controls.enabled = false;
+    }
   };
 
   private handlePointerUp = (e: PointerEvent): void => {
+    if (this.isFlowTouching) {
+      this.isFlowTouching = false;
+      this.controls.enabled = true;
+      return;
+    }
+
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
     if (dist > 6) return; // Dragged orbit, not a click
 
-    this.updatePointerNdc(e);
-    this.raycaster.setFromCamera(_pointerNdc, this.camera);
+    const pickCam = this.getRaycastCamera(e);
+    this.raycaster.setFromCamera(_pointerNdc, pickCam);
     const hits = this.raycaster.intersectObjects(this.midAirUi.interactables, false);
     if (hits.length > 0) {
       const action = hits[0].object.userData.panelAction as MidAirPanelAction | undefined;
@@ -316,7 +413,9 @@ export class HoloStageEngine {
 
     const delta = Math.min(this.clock.getDelta(), 0.1);
     const elapsed = this.clock.getElapsedTime();
-    const { beatPhase, kickEnvelope, barPhase } = this.beatSynth.sampleRhythm(performance.now());
+    const nowMs = performance.now();
+    const { beatPhase, kickEnvelope, barPhase } = this.beatSynth.sampleRhythm(nowMs);
+    const spectrum = this.beatSynth.sampleAudioSpectrum(nowMs);
 
     _primaryColor.set(this.state.primaryColor);
     _accentColor.set(this.state.accentColor);
@@ -338,11 +437,13 @@ export class HoloStageEngine {
 
     this.controls.update();
 
+    const activePulse = Math.max(this.state.isDancing ? kickEnvelope : 0, spectrum.bass);
     this.pedestal.update(
       elapsed,
-      this.state.isDancing ? kickEnvelope : 0,
+      activePulse,
       _primaryColor,
-      this.state.projectionIntensity
+      this.state.projectionIntensity,
+      this.state.glitchFx
     );
 
     this.reactionImpulse = Math.max(0, this.reactionImpulse - delta * 0.72);
@@ -353,6 +454,7 @@ export class HoloStageEngine {
       kick: kickEnvelope,
       beatPhase,
       barPhase,
+      spectrum,
       primaryColor: _primaryColor,
       accentColor: _accentColor,
       danceStyle: this.state.danceStyle,
@@ -364,6 +466,16 @@ export class HoloStageEngine {
       showCrown: this.state.showCrown,
       showFins: this.state.showFins,
       rosNodeMode: this.state.rosNodeMode,
+      instrumentMesh: this.state.instrumentMesh,
+      instrumentWireframe: this.state.instrumentWireframe,
+      instrumentStyle: this.state.instrumentStyle,
+      wireframeOverlay: this.state.wireframeOverlay,
+      wireReliefMesh: this.state.wireReliefMesh,
+      mandelbulbShell: this.state.mandelbulbShell,
+      dragon9Clock: this.state.dragon9Clock,
+      spectralExpression: this.state.spectralExpression,
+      divineApexLocked: this.state.divineApexLocked,
+      glitchFx: this.state.glitchFx,
       reactionImpulse: this.reactionImpulse,
       reactionKind: this.state.reactionKind,
     });
@@ -371,11 +483,37 @@ export class HoloStageEngine {
     this.midAirUi.update(
       elapsed,
       delta,
-      this.state.isDancing ? kickEnvelope : 0,
+      activePulse,
       _primaryColor
     );
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.state.stereoVr) {
+      this.renderer.getSize(_renderSize);
+      const halfW = Math.floor(_renderSize.x * 0.5);
+      const rightW = _renderSize.x - halfW;
+
+      this.camera.updateMatrixWorld();
+      this.stereoCamera.update(this.camera);
+
+      this.renderer.setScissorTest(true);
+
+      // Left eye lens
+      this.renderer.setScissor(0, 0, halfW, _renderSize.y);
+      this.renderer.setViewport(0, 0, halfW, _renderSize.y);
+      this.renderer.render(this.scene, this.stereoCamera.cameraL);
+
+      // Right eye lens
+      this.renderer.setScissor(halfW, 0, rightW, _renderSize.y);
+      this.renderer.setViewport(halfW, 0, rightW, _renderSize.y);
+      this.renderer.render(this.scene, this.stereoCamera.cameraR);
+
+      this.renderer.setScissorTest(false);
+    } else {
+      this.renderer.getSize(_renderSize);
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, _renderSize.x, _renderSize.y);
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -393,6 +531,7 @@ export class HoloStageEngine {
     this.renderer.domElement.removeEventListener("pointermove", this.handlePointerMove);
     this.renderer.domElement.removeEventListener("pointerdown", this.handlePointerDown);
     this.renderer.domElement.removeEventListener("pointerup", this.handlePointerUp);
+    this.renderer.domElement.removeEventListener("pointercancel", this.handlePointerUp);
     this.renderer.domElement.removeEventListener("webglcontextlost", this.handleContextLost);
     this.renderer.domElement.removeEventListener("webglcontextrestored", this.handleContextRestored);
 

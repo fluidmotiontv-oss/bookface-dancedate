@@ -165,6 +165,7 @@ function drawShapeDateCanvas(canvas: HTMLCanvasElement, state: HoloSceneState): 
     octa: "Octa Crown",
     voxel: "Cubist Voxel",
     torus: "Helix Torus",
+    mandelbulb: "Mandelbulb",
   };
   ctx.fillText(`${state.guestName} · ${shapeNames[state.geometryType] ?? "Prism"}`, 42, 182);
 

@@ -1,17 +1,40 @@
 import * as THREE from "three";
-import type { DanceStyle, HoloGeometryType, ShapeDateMatch } from "../types/holo";
+import type {
+  AudioSpectrumFrame,
+  DanceStyle,
+  FlowTouchZone,
+  HoloGeometryType,
+  InstrumentStyle,
+  ShapeDateMatch,
+  SpectralExpression,
+  WireframeOverlayType,
+} from "../types/holo";
+import { createBookfaceWireRelief } from "./bookfaceWireRelief";
+import { createDragon9ClockRig } from "./dragon9ClockRig";
+import {
+  buildMandelbulbGeometry,
+  createMusicalFaceMesh,
+} from "./musicalFaceMesh";
+import { createSantaPortraitTexture } from "./selfieTextureProcessor";
 
 export interface HoloHeadRig {
   group: THREE.Group;
+  flowTouchCollider: THREE.Mesh;
   setGeometryType: (type: HoloGeometryType) => void;
   setSelfieTexture: (texture: THREE.Texture | null) => void;
+  setReliefImageSource: (source: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | null) => void;
+  setSantaMode: (enabled: boolean) => void;
   setDuetPartner: (partner: ShapeDateMatch | null) => void;
+  triggerFlowTouch: (worldPoint: THREE.Vector3, zone: FlowTouchZone) => void;
+  triggerCuckoo: () => void;
+  triggerDivineApex: () => void;
   update: (params: {
     elapsed: number;
     delta: number;
     kick: number;
     beatPhase: number;
     barPhase: number;
+    spectrum: AudioSpectrumFrame;
     primaryColor: THREE.Color;
     accentColor: THREE.Color;
     danceStyle: DanceStyle;
@@ -23,8 +46,18 @@ export interface HoloHeadRig {
     showCrown: boolean;
     showFins: boolean;
     rosNodeMode: boolean;
+    instrumentMesh: boolean;
+    instrumentWireframe: boolean;
+    instrumentStyle: InstrumentStyle;
+    wireframeOverlay: WireframeOverlayType;
+    wireReliefMesh: boolean;
+    mandelbulbShell: boolean;
+    dragon9Clock: boolean;
+    spectralExpression: SpectralExpression;
+    divineApexLocked: boolean;
+    glitchFx: boolean;
     reactionImpulse: number;
-    reactionKind: "none" | "laugh" | "greet" | "anon" | "ros";
+    reactionKind: "none" | "laugh" | "greet" | "anon" | "ros" | "bookface" | "cuckoo" | "apex";
   }) => void;
   dispose: () => void;
 }
@@ -114,6 +147,8 @@ function buildOuterCageGeometry(type: HoloGeometryType): THREE.BufferGeometry {
       return new THREE.BoxGeometry(1.36, 1.48, 1.32, 2, 2, 2);
     case "torus":
       return new THREE.TorusKnotGeometry(0.68, 0.16, 84, 14, 2, 3);
+    case "mandelbulb":
+      return buildMandelbulbGeometry(0.92, 3);
     case "icosa":
     default:
       return new THREE.IcosahedronGeometry(0.9, 1);
@@ -128,6 +163,8 @@ function buildDuetGeometry(type: HoloGeometryType): THREE.BufferGeometry {
       return new THREE.BoxGeometry(0.58, 0.62, 0.58);
     case "torus":
       return new THREE.TorusGeometry(0.32, 0.12, 14, 32);
+    case "mandelbulb":
+      return buildMandelbulbGeometry(0.42, 2);
     case "icosa":
     default:
       return new THREE.IcosahedronGeometry(0.42, 0);
@@ -153,11 +190,12 @@ export function createHoloHeadAvatar(): HoloHeadRig {
   const headPivot = new THREE.Group();
   group.add(headPivot);
 
-  // 1. Default procedural texture (replaced immediately when guest selfie is ingested)
+  // 1. Default procedural texture + Santa Musical Face texture
   const defaultTex = createDefaultHoloPortraitTexture();
-  disposables.push(defaultTex);
+  const santaTex = createSantaPortraitTexture(4);
+  disposables.push(defaultTex, santaTex);
 
-  // 2. Curved Holographic Portrait Core (front-facing curved shield + subtle relief displacement)
+  // 2. Curved Holographic Portrait Core (front-facing curved shield + subtle relief displacement + FlowTouch wave)
   const portraitGeo = new THREE.SphereGeometry(0.68, 48, 48, -Math.PI * 0.44, Math.PI * 0.88, Math.PI * 0.16, Math.PI * 0.68);
   portraitGeo.rotateY(Math.PI * 0.5); // Face +Z directly toward the viewer
 
@@ -166,30 +204,45 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       uMap: { value: defaultTex },
       uTime: { value: 0 },
       uKick: { value: 0 },
+      uAudioEnergy: { value: 0 },
+      uTouchPos: { value: new THREE.Vector3(0, 0, 0.68) },
+      uTouchImpulse: { value: 0 },
       uPrimaryColor: { value: new THREE.Color("#06B6D4") },
       uAccentColor: { value: new THREE.Color("#F59E0B") },
       uIntensity: { value: 1.0 },
       uAbstraction: { value: 0.15 },
       uHasSelfie: { value: 0.0 },
+      uGlitchFx: { value: 0.0 },
     },
     vertexShader: `
       uniform sampler2D uMap;
       uniform float uTime;
       uniform float uKick;
+      uniform float uAudioEnergy;
+      uniform vec3 uTouchPos;
+      uniform float uTouchImpulse;
       uniform float uAbstraction;
+      uniform float uGlitchFx;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewPos;
+      varying float vTouchGlow;
 
       void main() {
         vUv = uv;
         vec4 tex = texture2D(uMap, uv);
         float lum = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
 
-        // Subtle volumetric depth relief from guest portrait luminance + rhythmic pulse
-        vec3 displaced = position + normal * (lum * 0.11 * (1.0 - uAbstraction * 0.5) + uKick * 0.025);
-        float glitch = step(0.96, fract(sin(floor(uTime * 6.0) * 12.9898) * 43758.5453));
-        displaced.x += sin(position.y * 22.0 + uTime * 18.0) * 0.016 * glitch;
+        // Audio-reactive micro-macro harmonic wave + FlowTouch surface ripple
+        float touchDist = distance(position, uTouchPos);
+        float touchWave = sin(touchDist * 24.0 - uTime * 18.0) * exp(-touchDist * 3.8) * uTouchImpulse;
+        vTouchGlow = exp(-touchDist * 4.5) * uTouchImpulse;
+
+        float musicWave = sin(position.y * 14.0 + uTime * 8.0) * uAudioEnergy * 0.024;
+        vec3 displaced = position + normal * (lum * 0.11 * (1.0 - uAbstraction * 0.5) + uKick * 0.025 + musicWave + touchWave * 0.075);
+        float burst = step(0.72, fract(sin(floor(uTime * 12.0) * 12.9898) * 43758.5453));
+        float bandJitter = sin(position.y * 34.0 + uTime * 28.0) * 0.042 * burst * uGlitchFx;
+        displaced.x += bandJitter;
 
         vNormal = normalize(normalMatrix * normal);
         vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
@@ -201,25 +254,44 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       uniform sampler2D uMap;
       uniform float uTime;
       uniform float uKick;
+      uniform float uAudioEnergy;
       uniform vec3 uPrimaryColor;
       uniform vec3 uAccentColor;
       uniform float uIntensity;
       uniform float uAbstraction;
       uniform float uHasSelfie;
+      uniform float uGlitchFx;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewPos;
+      varying float vTouchGlow;
+
+      float randHash(float x) {
+        return fract(sin(x * 91.3458) * 47453.5453);
+      }
 
       void main() {
         // Privacy Anonymizer: smoothly quantize UVs into geometric mosaic cells as uAbstraction increases
         float gridRes = mix(240.0, 14.0, clamp(uAbstraction, 0.0, 1.0));
         vec2 sampleUv = uAbstraction > 0.05 ? (floor(vUv * gridRes) + 0.5) / gridRes : vUv;
 
-        // Subtle chromatic offset on beat kick
-        float shift = 0.004 + uKick * 0.005;
-        float r = texture2D(uMap, sampleUv + vec2(shift, 0.0)).r;
+        // Horizontal glitch band slicing when uGlitchFx is toggled on
+        float rowSlice = floor(vUv.y * 26.0);
+        float timeBucket = floor(uTime * 14.0);
+        float tearMask = step(0.82, randHash(rowSlice + timeBucket * 7.13)) * uGlitchFx;
+        float tearOffset = (randHash(rowSlice * 3.1 + timeBucket) - 0.5) * 0.14 * tearMask;
+        sampleUv.x = clamp(sampleUv.x + tearOffset, 0.0, 1.0);
+
+        // Chromatic aberration (subtle base vs pronounced RGB split when uGlitchFx is active)
+        vec2 radial = (sampleUv - 0.5);
+        float baseShift = 0.002 + uKick * 0.003;
+        float fxShift = (0.022 + length(radial) * 0.032 + tearMask * 0.028) * uGlitchFx;
+        float shiftX = baseShift + fxShift;
+        float shiftY = fxShift * 0.35 * sin(uTime * 9.0 + vUv.y * 16.0);
+
+        float r = texture2D(uMap, clamp(sampleUv + vec2(shiftX, shiftY), 0.0, 1.0)).r;
         float g = texture2D(uMap, sampleUv).g;
-        float b = texture2D(uMap, sampleUv - vec2(shift, 0.0)).b;
+        float b = texture2D(uMap, clamp(sampleUv - vec2(shiftX, shiftY), 0.0, 1.0)).b;
         vec3 rawRgb = vec3(r, g, b);
 
         float lum = dot(rawRgb, vec3(0.299, 0.587, 0.114));
@@ -228,13 +300,19 @@ export function createHoloHeadAvatar(): HoloHeadRig {
         vec3 holoTinted = mix(uPrimaryColor * 0.35, mix(uPrimaryColor, vec3(0.95, 0.99, 1.0), 0.55), smoothstep(0.08, 0.92, lum));
         vec3 portraitColor = mix(rawRgb * 1.08, holoTinted, mix(0.42, 0.92, uAbstraction));
 
+        // Boost chromatic edge fringes when uGlitchFx is active
+        vec3 chromaBoost = vec3(r - g, 0.0, b - g) * (1.15 * uGlitchFx);
+        portraitColor += chromaBoost;
+
         // Add subtle faceted diamond shimmer when anonymized
         float cellGrid = abs(fract(vUv.x * gridRes) - 0.5) + abs(fract(vUv.y * gridRes) - 0.5);
         float cellEdge = smoothstep(0.68, 0.85, cellGrid) * uAbstraction * 0.55;
 
-        // Horizontal holographic scanlines + sweeping vertical scan pulse
-        float scanline = 0.88 + 0.12 * sin(vUv.y * 190.0 - uTime * 8.0);
-        float sweep = exp(-pow((vUv.y - fract(uTime * 0.28)) * 12.0, 2.0)) * 0.32;
+        // Horizontal holographic scanlines + stronger glitch scan bars when active
+        float scanFreq = mix(190.0, 310.0, uGlitchFx);
+        float scanDepth = mix(0.12, 0.36, uGlitchFx);
+        float scanline = (1.0 - scanDepth) + scanDepth * sin(vUv.y * scanFreq - uTime * mix(8.0, 20.0, uGlitchFx));
+        float sweep = exp(-pow((vUv.y - fract(uTime * mix(0.28, 0.72, uGlitchFx))) * 12.0, 2.0)) * mix(0.32, 0.58, uGlitchFx);
 
         // Fresnel edge luminance
         vec3 viewDir = normalize(vViewPos);
@@ -245,8 +323,8 @@ export function createHoloHeadAvatar(): HoloHeadRig {
         float ovalDist = length(centered);
         float ovalMask = 1.0 - smoothstep(0.76, 0.99, ovalDist);
 
-        vec3 finalRgb = (portraitColor * scanline) + (uPrimaryColor * (fresnel * 0.85 + sweep)) + (uAccentColor * cellEdge);
-        finalRgb *= (0.95 + uKick * 0.18) * uIntensity;
+        vec3 finalRgb = (portraitColor * scanline) + (uPrimaryColor * (fresnel * 0.85 + sweep)) + (uAccentColor * (cellEdge + tearMask * 0.35 + vTouchGlow * 0.95));
+        finalRgb *= (0.95 + uKick * 0.18 + uAudioEnergy * 0.16) * uIntensity;
 
         float alpha = ovalMask * (0.86 + fresnel * 0.14);
         if (alpha < 0.02) discard;
@@ -299,13 +377,13 @@ export function createHoloHeadAvatar(): HoloHeadRig {
   cageMesh.renderOrder = 4;
   headPivot.add(cageMesh);
 
-  let edgesGeo = new THREE.EdgesGeometry(cageGeo, 12);
+  let edgesGeo: THREE.BufferGeometry = new THREE.EdgesGeometry(cageGeo, 12);
   const edgesMat = new THREE.LineBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.78,
   });
-  const cageEdges = new THREE.LineSegments(edgesGeo, edgesMat);
+  const cageEdges = new THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>(edgesGeo, edgesMat);
   cageEdges.renderOrder = 5;
   headPivot.add(cageEdges);
   disposables.push(cageMat, edgesMat);
@@ -469,18 +547,56 @@ export function createHoloHeadAvatar(): HoloHeadRig {
     rosOuterRing.add(beacon);
   }
 
+  // 13. Musical Instrument Face Mesh + Superimposed 3D Wireframe Objects + FlowTouch
+  const musicalFace = createMusicalFaceMesh();
+  headPivot.add(musicalFace.group);
+
+  // 14. Dragon 9 Cuckoo Clockface (54m Hours & 18m Apex Facial Spatial Divine)
+  const dragon9ClockRig = createDragon9ClockRig();
+  headPivot.add(dragon9ClockRig.group);
+
+  // 15. Low-Poly 28x34 Wireframe Luminance Relief Face + 6 Orbiting 432 Hz Harmonic Nodes
+  const wireRelief = createBookfaceWireRelief();
+  headPivot.add(wireRelief.group);
+
   let activePartner: ShapeDateMatch | null = null;
+  let activeSelfieTex: THREE.Texture | null = null;
+  let activeReliefSource: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement | null = null;
+  let isSantaMode = false;
   let currentExplode = 0;
   let currentHeadScale = 1;
+  let currentGlitchFx = 0;
+  let flowTouchShaderImpulse = 0;
+  const _localTouchPt = new THREE.Vector3();
+
+  const refreshPortraitTexture = () => {
+    if (isSantaMode) {
+      portraitShader.uniforms.uMap.value = santaTex;
+      portraitShader.uniforms.uHasSelfie.value = 1.0;
+      wireRelief.applySourceToRelief(santaTex.image as HTMLCanvasElement);
+    } else if (activeSelfieTex) {
+      portraitShader.uniforms.uMap.value = activeSelfieTex;
+      portraitShader.uniforms.uHasSelfie.value = 1.0;
+      wireRelief.applySourceToRelief(activeReliefSource);
+    } else {
+      portraitShader.uniforms.uMap.value = defaultTex;
+      portraitShader.uniforms.uHasSelfie.value = 0.0;
+      wireRelief.applySourceToRelief(null);
+    }
+  };
 
   return {
     group,
+    flowTouchCollider: musicalFace.touchCollider,
     setGeometryType: (type: HoloGeometryType) => {
       if (type === currentGeoType) return;
       currentGeoType = type;
 
       const nextCageGeo = buildOuterCageGeometry(type);
-      const nextEdgesGeo = new THREE.EdgesGeometry(nextCageGeo, 12);
+      const nextEdgesGeo =
+        type === "mandelbulb"
+          ? new THREE.WireframeGeometry(nextCageGeo)
+          : new THREE.EdgesGeometry(nextCageGeo, 12);
 
       cageMesh.geometry.dispose();
       cageEdges.geometry.dispose();
@@ -490,13 +606,33 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       edgesGeo = nextEdgesGeo;
     },
     setSelfieTexture: (texture: THREE.Texture | null) => {
-      if (texture) {
-        portraitShader.uniforms.uMap.value = texture;
-        portraitShader.uniforms.uHasSelfie.value = 1.0;
-      } else {
-        portraitShader.uniforms.uMap.value = defaultTex;
-        portraitShader.uniforms.uHasSelfie.value = 0.0;
+      activeSelfieTex = texture;
+      refreshPortraitTexture();
+    },
+    setReliefImageSource: (source) => {
+      activeReliefSource = source;
+      if (!isSantaMode) {
+        wireRelief.applySourceToRelief(source);
       }
+    },
+    setSantaMode: (enabled: boolean) => {
+      if (isSantaMode === enabled) return;
+      isSantaMode = enabled;
+      refreshPortraitTexture();
+    },
+    triggerFlowTouch: (worldPoint: THREE.Vector3, zone: FlowTouchZone) => {
+      _localTouchPt.copy(worldPoint);
+      headPivot.worldToLocal(_localTouchPt);
+      portraitShader.uniforms.uTouchPos.value.copy(_localTouchPt);
+      flowTouchShaderImpulse = 1.0;
+      musicalFace.triggerTouchRipple(_localTouchPt, zone);
+      wireRelief.triggerTouchPulse();
+    },
+    triggerCuckoo: () => {
+      dragon9ClockRig.triggerCuckoo();
+    },
+    triggerDivineApex: () => {
+      dragon9ClockRig.triggerDivineApex();
     },
     setDuetPartner: (partner: ShapeDateMatch | null) => {
       activePartner = partner;
@@ -524,6 +660,7 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       kick,
       beatPhase,
       barPhase,
+      spectrum,
       primaryColor,
       accentColor,
       danceStyle,
@@ -535,26 +672,84 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       showCrown,
       showFins,
       rosNodeMode,
+      instrumentMesh,
+      instrumentWireframe,
+      instrumentStyle,
+      wireframeOverlay,
+      wireReliefMesh,
+      mandelbulbShell,
+      dragon9Clock,
+      spectralExpression,
+      divineApexLocked,
+      glitchFx,
       reactionImpulse,
       reactionKind,
     }) => {
-      // Smoothly damp explode separation & head scale
+      // Smoothly damp explode separation, head scale, glitch FX & FlowTouch shader wave
       currentExplode = THREE.MathUtils.damp(currentExplode, explodeAmount, 6, delta);
       currentHeadScale = THREE.MathUtils.damp(currentHeadScale, headScale, 7, delta);
+      currentGlitchFx = THREE.MathUtils.damp(currentGlitchFx, glitchFx ? 1.0 : 0.0, 9, delta);
+      flowTouchShaderImpulse = Math.max(0, flowTouchShaderImpulse - delta * 2.2);
       headPivot.scale.setScalar(currentHeadScale);
 
-      crownGroup.visible = showCrown;
+      crownGroup.visible = showCrown && wireframeOverlay !== "santa_cap" && !dragon9Clock;
       leftFin.visible = showFins;
       rightFin.visible = showFins;
       rosGimbalGroup.visible = rosNodeMode;
 
+      const reactiveKick = Math.max(isDancing ? kick : 0, spectrum.bass * 1.15);
+
+      // Update 28x34 BookFace Wireframe Relief, Mandelbulb Shader Shell & 6 Orbiting 432 Hz Harmonic Nodes
+      wireRelief.update({
+        elapsed,
+        delta,
+        spectrum,
+        visible: wireReliefMesh,
+        showMandelbulbShell: mandelbulbShell,
+        explodeAmount: currentExplode,
+      });
+
+      // Update Dragon 9 54-Minute Cuckoo Clockface & 18m Apex Divine rig first
+      dragon9ClockRig.update({
+        elapsed,
+        delta,
+        spectrum,
+        primaryColor,
+        accentColor,
+        visible: dragon9Clock,
+        divineApexLocked,
+        explodeAmount: currentExplode,
+      });
+
+      const apexIntensity = dragon9ClockRig.getApexIntensity();
+      const cuckooIntensity = dragon9ClockRig.getCuckooIntensity();
+
       // Update shader uniforms & emissive materials
       portraitShader.uniforms.uTime.value = elapsed;
-      portraitShader.uniforms.uKick.value = (isDancing ? kick : 0) + reactionImpulse * 0.45;
+      portraitShader.uniforms.uKick.value = reactiveKick + reactionImpulse * 0.45 + apexIntensity * 0.2;
+      portraitShader.uniforms.uAudioEnergy.value = spectrum.energy + apexIntensity * 0.35;
+      portraitShader.uniforms.uTouchImpulse.value = flowTouchShaderImpulse;
       portraitShader.uniforms.uPrimaryColor.value.copy(primaryColor);
       portraitShader.uniforms.uAccentColor.value.copy(accentColor);
-      portraitShader.uniforms.uIntensity.value = projectionIntensity;
+      portraitShader.uniforms.uIntensity.value = projectionIntensity + apexIntensity * 0.18;
       portraitShader.uniforms.uAbstraction.value = faceAbstraction;
+      portraitShader.uniforms.uGlitchFx.value = currentGlitchFx;
+
+      musicalFace.update({
+        elapsed,
+        delta,
+        spectrum,
+        primaryColor,
+        accentColor,
+        instrumentMesh,
+        instrumentWireframe,
+        instrumentStyle,
+        wireframeOverlay,
+        spectralExpression,
+        apexIntensity,
+        cuckooIntensity,
+        explodeAmount: currentExplode,
+      });
 
       backCoreMat.emissive.copy(primaryColor);
       cageMat.color.copy(primaryColor);
@@ -570,18 +765,18 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       rosBeaconMat.color.copy(accentColor);
       rosBeaconMat.emissive.copy(accentColor);
 
-      // Exploded structural separation
-      const cageScale = 1.0 + currentExplode * 0.42 + (isDancing ? kick * 0.055 : 0);
+      // Exploded structural separation + live FFT music morphing
+      const cageScale = 1.0 + currentExplode * 0.42 + reactiveKick * 0.08 + spectrum.mid * 0.05;
       cageMesh.scale.setScalar(cageScale);
       cageEdges.scale.setScalar(cageScale * 1.015);
 
-      const finSpread = 0.98 + currentExplode * 0.55 + (isDancing ? kick * 0.12 : 0);
+      const finSpread = 0.98 + currentExplode * 0.55 + reactiveKick * 0.14;
       leftFin.position.x = -finSpread;
       rightFin.position.x = finSpread;
-      crownGroup.position.y = 0.96 + currentExplode * 0.48 + (isDancing ? kick * 0.08 : 0);
+      crownGroup.position.y = 0.96 + currentExplode * 0.48 + reactiveKick * 0.09;
       shouldersGroup.position.y = -1.04 - currentExplode * 0.34;
 
-      // Dance choreography kinematics + live social/laugh reactions
+      // Dance choreography kinematics + live social/laugh/bookface reactions
       const t = elapsed;
       const danceAmp = isDancing ? 1 : 0.14;
       let targetPosY = 2.22;
@@ -590,23 +785,23 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       let targetRotZ = 0;
 
       if (danceStyle === "pulse") {
-        targetPosY = 2.22 + kick * 0.24 * danceAmp + Math.sin(t * 2.2) * 0.06;
+        targetPosY = 2.22 + reactiveKick * 0.24 * danceAmp + Math.sin(t * 2.2) * 0.06;
         targetRotY = Math.sin(barPhase * Math.PI * 2) * 0.32 * danceAmp;
         targetRotZ = Math.sin(barPhase * Math.PI * 4) * 0.14 * danceAmp;
-        targetRotX = -kick * 0.12 * danceAmp;
+        targetRotX = -reactiveKick * 0.12 * danceAmp;
       } else if (danceStyle === "orbit") {
-        targetPosY = 2.24 + Math.sin(t * 3.1) * 0.16 * danceAmp;
+        targetPosY = 2.24 + Math.sin(t * 3.1) * 0.16 * danceAmp + spectrum.bass * 0.14;
         targetRotY = Math.sin(t * 1.4) * 0.55 * danceAmp;
         targetRotZ = Math.cos(t * 2.4) * 0.16 * danceAmp;
         targetRotX = Math.sin(t * 2.0) * 0.1 * danceAmp;
       } else if (danceStyle === "vogue") {
         const snap = Math.tanh(Math.sin(barPhase * Math.PI * 2) * 3.2);
-        targetPosY = 2.24 + kick * 0.18 * danceAmp;
+        targetPosY = 2.24 + reactiveKick * 0.18 * danceAmp;
         targetRotY = snap * 0.42 * danceAmp;
         targetRotZ = -snap * 0.2 * danceAmp;
         targetRotX = Math.cos(beatPhase * Math.PI * 2) * 0.09 * danceAmp;
       } else {
-        targetPosY = 2.3 + Math.sin(t * 1.35) * 0.22 * danceAmp;
+        targetPosY = 2.3 + Math.sin(t * 1.35) * 0.22 * danceAmp + spectrum.energy * 0.14;
         targetRotY = Math.sin(t * 0.85) * 0.28 * danceAmp;
         targetRotZ = Math.sin(t * 0.65) * 0.1 * danceAmp;
         targetRotX = Math.cos(t * 0.9) * 0.08 * danceAmp;
@@ -623,8 +818,20 @@ export function createHoloHeadAvatar(): HoloHeadRig {
           targetRotY += reactionImpulse * 0.35;
         } else if (reactionKind === "ros") {
           targetRotZ += Math.cos(t * 12.0) * 0.18 * reactionImpulse;
+        } else if (reactionKind === "bookface") {
+          targetPosY += Math.sin(t * 14.0) * 0.18 * reactionImpulse;
+          targetRotY += Math.sin(t * 8.0) * 0.38 * reactionImpulse;
+        } else if (reactionKind === "cuckoo") {
+          targetRotZ += Math.sin(t * 16.0) * 0.24 * reactionImpulse;
+          targetPosY += Math.abs(Math.sin(t * 12.0)) * 0.16 * reactionImpulse;
+        } else if (reactionKind === "apex") {
+          targetPosY += 0.26 * reactionImpulse;
+          targetRotX -= 0.14 * reactionImpulse;
         }
       }
+
+      // Subtle serene spatial elevation during 18-minute Apex Divine alignment
+      targetPosY += apexIntensity * 0.14;
 
       group.position.y = THREE.MathUtils.damp(group.position.y, targetPosY, 8, delta);
       headPivot.rotation.x = THREE.MathUtils.damp(headPivot.rotation.x, targetRotX, 8, delta);
@@ -632,7 +839,7 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       headPivot.rotation.z = THREE.MathUtils.damp(headPivot.rotation.z, targetRotZ, 8, delta);
 
       // Counter-rotating cage, crown halo, ROS gimbal, and shoulder collar
-      cageMesh.rotation.y = t * (isDancing ? 0.55 : 0.15);
+      cageMesh.rotation.y = t * (isDancing ? 0.55 + spectrum.treble * 0.6 : 0.15);
       cageEdges.rotation.y = cageMesh.rotation.y;
       cageMesh.rotation.x = Math.sin(t * 0.7) * 0.12;
       cageEdges.rotation.x = cageMesh.rotation.x;
@@ -643,14 +850,14 @@ export function createHoloHeadAvatar(): HoloHeadRig {
         rosInnerRing.rotation.y = -t * (1.25 + reactionImpulse * 2.8);
       }
 
-      crownGroup.rotation.y = -t * (isDancing ? 1.15 : 0.3) - reactionImpulse * 3.0;
+      crownGroup.rotation.y = -t * (isDancing ? 1.15 + spectrum.treble * 0.8 : 0.3) - reactionImpulse * 3.0;
       for (let i = 0; i < crownShards.length; i++) {
         const shard = crownShards[i];
-        shard.position.y = Math.sin(t * 3.5 + i * 1.05) * 0.08 * danceAmp;
+        shard.position.y = Math.sin(t * 3.5 + i * 1.05) * 0.08 * danceAmp + spectrum.bands[i] * 0.12;
         shard.rotation.y = t * 1.6 + i;
       }
 
-      leftFin.rotation.z = Math.sin(t * 4.0) * 0.16 * danceAmp + kick * 0.14 * danceAmp;
+      leftFin.rotation.z = Math.sin(t * 4.0) * 0.16 * danceAmp + reactiveKick * 0.18 * danceAmp;
       rightFin.rotation.z = -leftFin.rotation.z;
       shouldersGroup.rotation.y = -headPivot.rotation.y * 0.65;
       neckRing.rotation.z = t * 0.6;
@@ -660,7 +867,7 @@ export function createHoloHeadAvatar(): HoloHeadRig {
         const orbitAngle = t * 0.75 + 0.5;
         duetGroup.position.set(
           Math.cos(orbitAngle) * 1.65,
-          0.18 + Math.sin(t * 2.8) * 0.18 + (isDancing ? kick * 0.16 : 0),
+          0.18 + Math.sin(t * 2.8) * 0.18 + reactiveKick * 0.16,
           Math.sin(orbitAngle) * 1.1 - 0.15
         );
         duetCoreMesh.rotation.y = -t * 1.2;
@@ -670,6 +877,9 @@ export function createHoloHeadAvatar(): HoloHeadRig {
       }
     },
     dispose: () => {
+      wireRelief.dispose();
+      dragon9ClockRig.dispose();
+      musicalFace.dispose();
       cageGeo.dispose();
       edgesGeo.dispose();
       duetCoreGeo.dispose();

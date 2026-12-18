@@ -54,6 +54,52 @@ input[type="range"].holo-range:focus-visible::-webkit-slider-thumb {
   outline-offset: 2px;
 }
 
+.holo-glitch-overlay {
+  background-image:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(6, 182, 212, 0.045) 0px,
+      rgba(6, 182, 212, 0.045) 1px,
+      rgba(0, 0, 0, 0.22) 2px,
+      rgba(0, 0, 0, 0.22) 4px
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 58%,
+      rgba(244, 63, 94, 0.14) 88%,
+      rgba(6, 182, 212, 0.16) 100%
+    );
+  animation: holo-scan-drift 3.2s linear infinite;
+}
+
+@keyframes holo-scan-drift {
+  0% {
+    transform: translateY(0px);
+    opacity: 0.88;
+  }
+  48% {
+    transform: translateY(2px);
+    opacity: 0.96;
+  }
+  50% {
+    transform: translateY(-1px);
+    opacity: 0.72;
+  }
+  100% {
+    transform: translateY(0px);
+    opacity: 0.88;
+  }
+}
+
+.holo-vr-lens {
+  background: radial-gradient(
+    ellipse 86% 88% at 50% 50%,
+    transparent 64%,
+    rgba(0, 0, 0, 0.52) 88%,
+    rgba(0, 0, 0, 0.92) 100%
+  );
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     animation-duration: 0.01ms !important;

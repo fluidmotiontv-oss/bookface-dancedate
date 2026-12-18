@@ -19,6 +19,7 @@ const SHAPE_NAMES: Record<string, string> = {
   octa: "Octa Crown",
   voxel: "Cubist Voxel",
   torus: "Helix Torus",
+  mandelbulb: "Mandelbulb",
 };
 
 export function ShapeDateSheet({

@@ -1,9 +1,32 @@
-export type HoloGeometryType = "icosa" | "octa" | "voxel" | "torus";
+export type HoloGeometryType = "icosa" | "octa" | "voxel" | "torus" | "mandelbulb";
 export type DanceStyle = "pulse" | "orbit" | "vogue" | "float";
 export type CameraPreset = "stage" | "closeup" | "overhead" | "interface";
-export type MusicGenre = "cyberfunk" | "house" | "lounge" | "ros2d2x";
-export type MusicScale = "bright" | "neon" | "chill";
+export type MusicGenre = "facesong" | "cyberfunk" | "house" | "lounge" | "festive" | "ros2d2x";
+export type MusicScale = "bright" | "neon" | "chill" | "festive";
 export type StageDisplayMode = "shapedate" | "business" | "anon";
+export type WireframeOverlayType = "none" | "prism_star" | "mandel_lattice" | "santa_cap" | "sound_orb";
+export type InstrumentStyle = "neon" | "brass" | "wire";
+export type FlowTouchZone = "eye_l" | "eye_r" | "brow" | "nose" | "mouth" | "cheek_l" | "cheek_r";
+export type SpectralExpression = "auto" | "divine" | "joy" | "hyper" | "trance" | "cuckoo";
+
+export interface FaceSoundProfile {
+  keyLabel: string;
+  warmth: number; // 0..100
+  brightness: number; // 0..100
+  symmetry: number; // 0..100
+  melodyHz: number[]; // 8-step face melody
+  recommendedBpm: number;
+  timbreLabel: string;
+  sourceLabel: string;
+}
+
+export interface AudioSpectrumFrame {
+  bass: number;
+  mid: number;
+  treble: number;
+  energy: number;
+  bands: number[]; // 9 normalized frequency bands for the 3D piano-mouth EQ
+}
 
 export type SafetySeverity = "high" | "medium" | "low" | "safe";
 export type SafetyCategory =
@@ -146,6 +169,23 @@ export interface HoloSceneState {
   showCrown: boolean;
   showFins: boolean;
   rosNodeMode: boolean;
+  santaMode: boolean;
+  instrumentMesh: boolean;
+  instrumentWireframe: boolean;
+  instrumentStyle: InstrumentStyle;
+  wireframeOverlay: WireframeOverlayType;
+  wireReliefMesh: boolean;
+  mandelbulbShell: boolean;
+  tuning432Hz: boolean;
+  flowTouch: boolean;
+  dragon9Clock: boolean;
+  spectralExpression: SpectralExpression;
+  divineApexLocked: boolean;
+  cuckooNonce: number;
+  apexNonce: number;
+  faceSoundProfile: FaceSoundProfile;
+  userSongName: string | null;
+  userSongPlaying: boolean;
   stageDisplayMode: StageDisplayMode;
   explodeAmount: number;
   projectionIntensity: number;
@@ -162,6 +202,10 @@ export interface HoloSceneState {
   duetPartner: ShapeDateMatch | null;
   businessCard: BusinessCardProfile;
   activeJokeCount: number;
+  glitchFx: boolean;
+  stereoVr: boolean;
+  vrEyeSep: number;
+  vrConvergence: number;
   reactionNonce: number;
-  reactionKind: "none" | "laugh" | "greet" | "anon" | "ros";
+  reactionKind: "none" | "laugh" | "greet" | "anon" | "ros" | "bookface" | "cuckoo" | "apex";
 }

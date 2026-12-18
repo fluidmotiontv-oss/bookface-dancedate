@@ -5,7 +5,13 @@ export interface ProjectorPedestalRig {
   beamMaterial: THREE.ShaderMaterial;
   emitterRing: THREE.Mesh;
   emitterMaterial: THREE.MeshStandardMaterial;
-  update: (elapsed: number, kick: number, primaryColor: THREE.Color, intensity: number) => void;
+  update: (
+    elapsed: number,
+    kick: number,
+    primaryColor: THREE.Color,
+    intensity: number,
+    glitchFx: boolean
+  ) => void;
   dispose: () => void;
 }
 
@@ -269,6 +275,7 @@ export function createProjectorPedestal(
       uColor: { value: new THREE.Color("#06B6D4") },
       uIntensity: { value: 0.85 },
       uKick: { value: 0 },
+      uGlitchFx: { value: 0 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -287,18 +294,36 @@ export function createProjectorPedestal(
       uniform vec3 uColor;
       uniform float uIntensity;
       uniform float uKick;
+      uniform float uGlitchFx;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewPos;
+
+      float hash1(float n) {
+        return fract(sin(n) * 43758.5453123);
+      }
 
       void main() {
         vec3 viewDir = normalize(vViewPos);
         float edgeFade = pow(abs(dot(vNormal, viewDir)), 0.7);
         float verticalFade = smoothstep(0.0, 0.12, vUv.y) * (1.0 - smoothstep(0.35, 1.0, vUv.y));
-        float scan = 0.82 + 0.18 * sin(vUv.y * 55.0 - uTime * 5.0);
-        float rays = 0.78 + 0.22 * sin(vUv.x * 37.699 + uTime * 1.1);
-        float alpha = verticalFade * edgeFade * scan * rays * (0.24 + uKick * 0.08) * uIntensity;
-        gl_FragColor = vec4(uColor * (1.1 + uKick * 0.35), alpha);
+        float scanFreq = mix(55.0, 140.0, uGlitchFx);
+        float scan = mix(0.82, 0.62, uGlitchFx) + mix(0.18, 0.38, uGlitchFx) * sin(vUv.y * scanFreq - uTime * mix(5.0, 14.0, uGlitchFx));
+
+        // Intermittent horizontal glitch slice + chromatic fringe when uGlitchFx is active
+        float band = floor(vUv.y * 28.0 + floor(uTime * 11.0));
+        float slice = step(0.84, hash1(band)) * uGlitchFx;
+        float rays = 0.78 + 0.22 * sin((vUv.x + slice * 0.08) * 37.699 + uTime * 1.1);
+
+        vec3 chromaShift = vec3(
+          sin(vUv.y * 42.0 + uTime * 9.0) * 0.5 + 0.5,
+          0.3,
+          cos(vUv.y * 42.0 - uTime * 8.0) * 0.5 + 0.5
+        );
+        vec3 beamRgb = mix(uColor, uColor * 0.75 + chromaShift * 0.65, uGlitchFx * (0.45 + slice * 0.55));
+
+        float alpha = verticalFade * edgeFade * scan * rays * (0.24 + uKick * 0.08 + slice * 0.18) * uIntensity;
+        gl_FragColor = vec4(beamRgb * (1.1 + uKick * 0.35), alpha);
       }
     `,
     transparent: true,
@@ -317,10 +342,11 @@ export function createProjectorPedestal(
     beamMaterial,
     emitterRing,
     emitterMaterial,
-    update: (elapsed, kick, primaryColor, intensity) => {
+    update: (elapsed, kick, primaryColor, intensity, glitchFx) => {
       beamMaterial.uniforms.uTime.value = elapsed;
       beamMaterial.uniforms.uKick.value = kick;
       beamMaterial.uniforms.uIntensity.value = intensity;
+      beamMaterial.uniforms.uGlitchFx.value = glitchFx ? 1.0 : 0.0;
       beamMaterial.uniforms.uColor.value.copy(primaryColor);
 
       emitterMaterial.color.copy(primaryColor);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Camera, Laugh, Loader2, ShieldAlert, X } from "lucide-react";
+import { AlertTriangle, Camera, Laugh, Loader2, Music, Pause, Play, ShieldAlert, X } from "lucide-react";
 import { HoloBeatSynth } from "./audio/beatSynth";
 import { BottomControlDock } from "./components/BottomControlDock";
 import { CameraIngestSheet } from "./components/CameraIngestSheet";
@@ -15,15 +15,22 @@ import {
 } from "./data/hubDefaults";
 import { SHAPEDATE_MATCHES, type SampleGuestPreset } from "./data/shapeDateMatches";
 import { HoloStageEngine } from "./scene/HoloStageEngine";
-import { buildHologramTextureFromSource, loadImageElement } from "./scene/selfieTextureProcessor";
+import {
+  buildHologramTextureFromSource,
+  DEFAULT_FACE_SOUND_PROFILE,
+  loadImageElement,
+  SANTA_FACE_SOUND_PROFILE,
+} from "./scene/selfieTextureProcessor";
 import type {
   BusinessCardProfile,
   BusinessDeal,
   CameraPreset,
   DanceStyle,
+  FaceSoundProfile,
   GreetMessage,
   HoloGeometryType,
   HoloSceneState,
+  InstrumentStyle,
   JokeEntry,
   MeetGreetSession,
   MusicGenre,
@@ -32,8 +39,10 @@ import type {
   SafetyControlKey,
   SelfieAnalysisResult,
   ShapeDateMatch,
+  SpectralExpression,
   StageDisplayMode,
   WhistleblowReport,
+  WireframeOverlayType,
 } from "./types/holo";
 
 type ActiveSheet = "none" | "camera" | "shapedate" | "hub" | "safety";
@@ -88,6 +97,22 @@ export default function App() {
         showCrown?: boolean;
         showFins?: boolean;
         rosNodeMode?: boolean;
+        santaMode?: boolean;
+        instrumentMesh?: boolean;
+        instrumentWireframe?: boolean;
+        instrumentStyle?: InstrumentStyle;
+        wireframeOverlay?: WireframeOverlayType;
+        wireReliefMesh?: boolean;
+        mandelbulbShell?: boolean;
+        tuning432Hz?: boolean;
+        flowTouch?: boolean;
+        dragon9Clock?: boolean;
+        spectralExpression?: SpectralExpression;
+        divineApexLocked?: boolean;
+        glitchFx?: boolean;
+        stereoVr?: boolean;
+        vrEyeSep?: number;
+        vrConvergence?: number;
       }>(STORAGE_KEYS.prefs, {}),
     []
   );
@@ -107,14 +132,43 @@ export default function App() {
   const [rimColor, setRimColor] = useState(savedPrefs.rimColor ?? "#38BDF8");
   const [danceStyle, setDanceStyle] = useState<DanceStyle>(savedPrefs.danceStyle ?? "pulse");
   const [bpm, setBpm] = useState(savedPrefs.bpm ?? 116);
-  const [musicGenre, setMusicGenre] = useState<MusicGenre>(savedPrefs.musicGenre ?? "cyberfunk");
+  const [musicGenre, setMusicGenre] = useState<MusicGenre>(savedPrefs.musicGenre ?? "facesong");
   const [musicScale, setMusicScale] = useState<MusicScale>(savedPrefs.musicScale ?? "neon");
   const [musicVolume, setMusicVolume] = useState(savedPrefs.musicVolume ?? 0.72);
   const [headScale, setHeadScale] = useState(savedPrefs.headScale ?? 1.0);
   const [showCrown, setShowCrown] = useState(savedPrefs.showCrown ?? true);
   const [showFins, setShowFins] = useState(savedPrefs.showFins ?? true);
   const [rosNodeMode, setRosNodeMode] = useState(savedPrefs.rosNodeMode ?? false);
+  const [santaMode, setSantaMode] = useState(savedPrefs.santaMode ?? false);
+  const [instrumentMesh, setInstrumentMesh] = useState(savedPrefs.instrumentMesh ?? true);
+  const [instrumentWireframe, setInstrumentWireframe] = useState(savedPrefs.instrumentWireframe ?? false);
+  const [instrumentStyle, setInstrumentStyle] = useState<InstrumentStyle>(savedPrefs.instrumentStyle ?? "neon");
+  const [wireframeOverlay, setWireframeOverlay] = useState<WireframeOverlayType>(
+    savedPrefs.wireframeOverlay ?? "mandel_lattice"
+  );
+  const [wireReliefMesh, setWireReliefMesh] = useState(savedPrefs.wireReliefMesh ?? true);
+  const [mandelbulbShell, setMandelbulbShell] = useState(savedPrefs.mandelbulbShell ?? true);
+  const [tuning432Hz, setTuning432Hz] = useState(savedPrefs.tuning432Hz ?? true);
+  const [flowTouch, setFlowTouch] = useState(savedPrefs.flowTouch ?? true);
+  const [dragon9Clock, setDragon9Clock] = useState(savedPrefs.dragon9Clock ?? true);
+  const [spectralExpression, setSpectralExpression] = useState<SpectralExpression>(
+    savedPrefs.spectralExpression ?? "auto"
+  );
+  const [divineApexLocked, setDivineApexLocked] = useState(savedPrefs.divineApexLocked ?? false);
+  const [cuckooNonce, setCuckooNonce] = useState(0);
+  const [apexNonce, setApexNonce] = useState(0);
+  const [glitchFx, setGlitchFx] = useState(savedPrefs.glitchFx ?? false);
+  const [stereoVr, setStereoVr] = useState(savedPrefs.stereoVr ?? false);
+  const [vrEyeSep, setVrEyeSep] = useState(savedPrefs.vrEyeSep ?? 0.095);
+  const [vrConvergence, setVrConvergence] = useState(savedPrefs.vrConvergence ?? 6.1);
   const [stageDisplayMode, setStageDisplayMode] = useState<StageDisplayMode>("shapedate");
+
+  const [faceSoundProfile, setFaceSoundProfile] = useState<FaceSoundProfile>(
+    savedPrefs.santaMode ? SANTA_FACE_SOUND_PROFILE : DEFAULT_FACE_SOUND_PROFILE
+  );
+  const lastSelfieSoundRef = useRef<FaceSoundProfile>(DEFAULT_FACE_SOUND_PROFILE);
+  const [userSongName, setUserSongName] = useState<string | null>(null);
+  const [userSongPlaying, setUserSongPlaying] = useState(false);
 
   const [explodeAmount, setExplodeAmount] = useState(0.08);
   const [projectionIntensity, setProjectionIntensity] = useState(1.0);
@@ -201,6 +255,23 @@ export default function App() {
       showCrown,
       showFins,
       rosNodeMode,
+      santaMode,
+      instrumentMesh,
+      instrumentWireframe,
+      instrumentStyle,
+      wireframeOverlay,
+      wireReliefMesh,
+      mandelbulbShell,
+      tuning432Hz,
+      flowTouch,
+      dragon9Clock,
+      spectralExpression,
+      divineApexLocked,
+      cuckooNonce,
+      apexNonce,
+      faceSoundProfile,
+      userSongName,
+      userSongPlaying,
       stageDisplayMode,
       explodeAmount,
       projectionIntensity,
@@ -217,6 +288,10 @@ export default function App() {
       duetPartner,
       businessCard,
       activeJokeCount: jokes.length,
+      glitchFx,
+      stereoVr,
+      vrEyeSep,
+      vrConvergence,
       reactionNonce,
       reactionKind,
     }),
@@ -237,6 +312,23 @@ export default function App() {
       showCrown,
       showFins,
       rosNodeMode,
+      santaMode,
+      instrumentMesh,
+      instrumentWireframe,
+      instrumentStyle,
+      wireframeOverlay,
+      wireReliefMesh,
+      mandelbulbShell,
+      tuning432Hz,
+      flowTouch,
+      dragon9Clock,
+      spectralExpression,
+      divineApexLocked,
+      cuckooNonce,
+      apexNonce,
+      faceSoundProfile,
+      userSongName,
+      userSongPlaying,
       explodeAmount,
       projectionIntensity,
       cameraPreset,
@@ -251,6 +343,10 @@ export default function App() {
       duetPartner,
       businessCard,
       jokes.length,
+      glitchFx,
+      stereoVr,
+      vrEyeSep,
+      vrConvergence,
       reactionNonce,
       reactionKind,
     ]
@@ -306,6 +402,7 @@ export default function App() {
       beatSynthRef.current.setBpm(sceneState.bpm);
       beatSynthRef.current.setGenre(sceneState.musicGenre);
       beatSynthRef.current.setScale(sceneState.musicScale);
+      beatSynthRef.current.setFaceMelody(sceneState.faceSoundProfile.melodyHz);
       beatSynthRef.current.setVolume(sceneState.musicVolume);
     }
   }, [sceneState]);
@@ -331,6 +428,22 @@ export default function App() {
           showCrown,
           showFins,
           rosNodeMode,
+          santaMode,
+          instrumentMesh,
+          instrumentWireframe,
+          instrumentStyle,
+          wireframeOverlay,
+          wireReliefMesh,
+          mandelbulbShell,
+          tuning432Hz,
+          flowTouch,
+          dragon9Clock,
+          spectralExpression,
+          divineApexLocked,
+          glitchFx,
+          stereoVr,
+          vrEyeSep,
+          vrConvergence,
         })
       );
     } catch {
@@ -352,6 +465,22 @@ export default function App() {
     showCrown,
     showFins,
     rosNodeMode,
+    santaMode,
+    instrumentMesh,
+    instrumentWireframe,
+    instrumentStyle,
+    wireframeOverlay,
+    wireReliefMesh,
+    mandelbulbShell,
+    tuning432Hz,
+    flowTouch,
+    dragon9Clock,
+    spectralExpression,
+    divineApexLocked,
+    glitchFx,
+    stereoVr,
+    vrEyeSep,
+    vrConvergence,
   ]);
 
   useEffect(() => {
@@ -384,6 +513,9 @@ export default function App() {
       if (!isInput && (e.key === "h" || e.key === "H")) {
         setDockCollapsed((prev) => !prev);
       }
+      if (!isInput && (e.key === "v" || e.key === "V")) {
+        setStereoVr((prev) => !prev);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -415,16 +547,28 @@ export default function App() {
       const processed = buildHologramTextureFromSource(source, {
         backgroundMask: privacyShield.backgroundMask,
         maxAnisotropy: engine.getMaxAnisotropy(),
+        sourceLabel: resolvedAlias,
       });
 
       const cachedImg = await loadImageElement(processed.previewDataUrl);
       rawSelfieSourceRef.current = cachedImg;
 
+      setSantaMode(false);
+      lastSelfieSoundRef.current = processed.faceSoundProfile;
+      setFaceSoundProfile(processed.faceSoundProfile);
+      beatSynthRef.current?.setFaceMelody(processed.faceSoundProfile.melodyHz);
+
       engine.setSelfieTexture(processed.texture);
+      engine.setReliefImageSource(cachedImg);
       setHasGuestSelfie(true);
       setLastPreviewUrl(processed.previewDataUrl);
       setAnalysisError(null);
       setIsAnalyzing(true);
+      showTemporaryCaption({
+        kind: "greet",
+        title: `Face Sound Composed · ${processed.faceSoundProfile.keyLabel}`,
+        body: `${processed.faceSoundProfile.timbreLabel} (${processed.faceSoundProfile.recommendedBpm} BPM) · Click BOOKFACE IT to play your face!`,
+      });
 
       try {
         const resp = await fetch("/api/analyze-selfie", {
@@ -484,6 +628,7 @@ export default function App() {
   const handlePurgeSelfie = useCallback(() => {
     rawSelfieSourceRef.current = null;
     engineRef.current?.setSelfieTexture(null);
+    engineRef.current?.setReliefImageSource(null);
     setHasGuestSelfie(false);
     setLastPreviewUrl(null);
     setAnalysisResult(null);
@@ -506,8 +651,178 @@ export default function App() {
     if (!synth) return;
     const playing = await synth.toggle();
     setAudioPlaying(playing);
-    if (playing && !isDancing) setIsDancing(true);
+    if (playing) {
+      setUserSongPlaying(false);
+      if (!isDancing) setIsDancing(true);
+    }
   }, [isDancing]);
+
+  const handleToggleSantaMode = useCallback(() => {
+    setSantaMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setPersonaTitle("Santa's Musical Face");
+        setGeometryType("mandelbulb");
+        setWireframeOverlay("santa_cap");
+        setInstrumentMesh(true);
+        setInstrumentStyle("brass");
+        setPrimaryColor("#F43F5E");
+        setAccentColor("#FBBF24");
+        setRimColor("#FB7185");
+        setMusicGenre("festive");
+        setMusicScale("festive");
+        setBpm(124);
+        setFaceSoundProfile(SANTA_FACE_SOUND_PROFILE);
+        beatSynthRef.current?.setFaceMelody(SANTA_FACE_SOUND_PROFILE.melodyHz);
+        beatSynthRef.current?.playBookfaceFanfare().catch(() => {});
+        triggerReaction("bookface");
+        showTemporaryCaption({
+          kind: "greet",
+          title: "Santa's Musical Face Active · Mandelbulb Wireframe",
+          body: "Touch or glide over Santa's musical face with FlowTouch, or click BOOKFACE IT to play Festive Bells!",
+        });
+      } else {
+        setPersonaTitle("Prism Holohead");
+        setWireframeOverlay("mandel_lattice");
+        setInstrumentStyle("neon");
+        setPrimaryColor("#06B6D4");
+        setAccentColor("#F59E0B");
+        setRimColor("#38BDF8");
+        setMusicGenre("facesong");
+        setFaceSoundProfile(lastSelfieSoundRef.current);
+        beatSynthRef.current?.setFaceMelody(lastSelfieSoundRef.current.melodyHz);
+      }
+      return next;
+    });
+  }, [showTemporaryCaption, triggerReaction]);
+
+  const handleTriggerBookfaceIt = useCallback(async () => {
+    const synth = beatSynthRef.current;
+    setInstrumentMesh(true);
+    setFlowTouch(true);
+    setIsDancing(true);
+    const targetGenre: MusicGenre = santaMode ? "festive" : "facesong";
+    setMusicGenre(targetGenre);
+    setBpm(faceSoundProfile.recommendedBpm);
+    triggerReaction("bookface");
+    if (synth) {
+      synth.setGenre(targetGenre);
+      synth.setBpm(faceSoundProfile.recommendedBpm);
+      synth.setFaceMelody(faceSoundProfile.melodyHz);
+      await synth.playBookfaceFanfare();
+      const playing = await synth.toggle(true);
+      setAudioPlaying(playing);
+      setUserSongPlaying(false);
+    }
+    showTemporaryCaption({
+      kind: "greet",
+      title: `BOOKFACE IT · ${faceSoundProfile.sourceLabel}`,
+      body: `Playing ${faceSoundProfile.keyLabel} (${faceSoundProfile.timbreLabel}) · Touch & drag on the 3D face to strum with FlowTouch!`,
+    });
+  }, [faceSoundProfile, santaMode, showTemporaryCaption, triggerReaction]);
+
+  const handleUploadUserSong = useCallback(
+    async (file: File) => {
+      const synth = beatSynthRef.current;
+      if (!synth) return;
+      try {
+        const name = await synth.loadUserAudioFile(file);
+        setUserSongName(name);
+        setUserSongPlaying(true);
+        setAudioPlaying(false);
+        setIsDancing(true);
+        setInstrumentMesh(true);
+        triggerReaction("bookface");
+        showTemporaryCaption({
+          kind: "greet",
+          title: `Live Song Sync · ${name}`,
+          body: "Your 3D musical face, piano equalizer mouth, and Mandelbulb wireframe are now morphing live to your song!",
+        });
+      } catch {
+        showTemporaryCaption({
+          kind: "anon",
+          title: "Audio Track Could Not Be Decoded",
+          body: "Please select a standard MP3, WAV, OGG, or M4A audio file.",
+        });
+      }
+    },
+    [showTemporaryCaption, triggerReaction]
+  );
+
+  const handleToggleUserSong = useCallback(async () => {
+    const synth = beatSynthRef.current;
+    if (!synth) return;
+    const playing = await synth.toggleUserSong();
+    setUserSongPlaying(playing);
+    if (playing) {
+      setAudioPlaying(false);
+      setIsDancing(true);
+    }
+  }, []);
+
+  const handleClearUserSong = useCallback(() => {
+    beatSynthRef.current?.clearUserSong();
+    setUserSongName(null);
+    setUserSongPlaying(false);
+  }, []);
+
+  const handleQuickPlayPauseFaceSong = useCallback(async () => {
+    if (userSongName) {
+      await handleToggleUserSong();
+      return;
+    }
+    if (audioPlaying) {
+      await handleToggleAudio();
+    } else {
+      await handleTriggerBookfaceIt();
+    }
+  }, [audioPlaying, handleToggleAudio, handleToggleUserSong, handleTriggerBookfaceIt, userSongName]);
+
+  const handleQuickUploadPic = useCallback(
+    async (file: File) => {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await loadImageElement(url);
+        await handleIngestElement(img);
+      } catch (err: unknown) {
+        setAnalysisError(err instanceof Error ? err.message : "Could not load image file.");
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    },
+    [handleIngestElement]
+  );
+
+  const handleTriggerCuckoo = useCallback(() => {
+    setDragon9Clock(true);
+    setCuckooNonce((n) => n + 1);
+    triggerReaction("cuckoo");
+    beatSynthRef.current?.playCuckooChime(2).catch(() => {});
+    showTemporaryCaption({
+      kind: "greet",
+      title: "Dragon 9 Cuckoo Chime · 54-Minute Clockface",
+      body: "Portal doors open — spectral Cuckoo rhythm expression & dual-tone harmonic call active!",
+    });
+  }, [showTemporaryCaption, triggerReaction]);
+
+  const handleToggleDivineApex = useCallback(() => {
+    setDragon9Clock(true);
+    setDivineApexLocked((prev) => {
+      const next = !prev;
+      if (next) {
+        setApexNonce((n) => n + 1);
+        setInstrumentMesh(true);
+        triggerReaction("apex");
+        beatSynthRef.current?.playDivineApexChord().catch(() => {});
+        showTemporaryCaption({
+          kind: "greet",
+          title: "18-Minute Apex · Facial Spatial Divine Alignment",
+          body: "Sacred 18m Trine halo & 54-harmonic golden resonance engaged across the musical face.",
+        });
+      }
+      return next;
+    });
+  }, [showTemporaryCaption, triggerReaction]);
 
   const handleToggleRosNodeMode = useCallback(() => {
     setRosNodeMode((prev) => {
@@ -730,6 +1045,33 @@ export default function App() {
         aria-label="3D D9FMTV Holographic Avatar Stage"
       />
 
+      {/* Stage Glitch Scanline & Chromatic Fringe Film (active only when Glitch FX is toggled on; zero backdrop-filter) */}
+      {glitchFx && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 holo-glitch-overlay"
+        />
+      )}
+
+      {/* Stereoscopic Dual-Lens Optical Septum & Vignette Framing for Mobile VR Headsets */}
+      {stereoVr && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 grid grid-cols-2"
+        >
+          <div className="relative border-r border-white/25 holo-vr-lens">
+            <span className="font-mono-tabular absolute left-4 top-16 text-[11px] font-semibold tracking-wider text-cyan-300/75">
+              L EYE
+            </span>
+          </div>
+          <div className="relative border-l border-black/80 holo-vr-lens">
+            <span className="font-mono-tabular absolute right-4 top-16 text-[11px] font-semibold tracking-wider text-cyan-300/75">
+              R EYE
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Graceful WebGL Context Loss Fallback */}
       {contextLost && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#07090F]/95 p-6 text-center">
@@ -911,6 +1253,62 @@ export default function App() {
         </button>
       </div>
 
+      {/* Minimal Floating BookFace Quick HUD (Play/Pause Face Song, Upload Selfie/Pic, Load Local MP3) */}
+      {activeSheet === "none" && (
+        <div
+          id="bookface-hud"
+          className="fixed left-4 top-[102px] md:top-[68px] z-20 flex flex-wrap items-center gap-2 font-mono-tabular"
+        >
+          <button
+            id="bf-play"
+            type="button"
+            onClick={handleQuickPlayPauseFaceSong}
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#00ffe5]/75 bg-[#091318]/95 px-3 py-1.5 text-xs font-medium text-[#00ffe5] transition-colors hover:bg-[#00ffe5]/15 whitespace-nowrap shrink-0"
+          >
+            {audioPlaying || userSongPlaying ? (
+              <Pause className="h-3.5 w-3.5" />
+            ) : (
+              <Play className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {audioPlaying || userSongPlaying ? "Pause Face Song" : "Play Face Song"}
+            </span>
+          </button>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#ffc857]/75 bg-[#091318]/95 px-3 py-1.5 text-xs font-medium text-[#ffc857] transition-colors hover:bg-[#ffc857]/15 whitespace-nowrap shrink-0">
+            <Camera className="h-3.5 w-3.5" />
+            <span>Upload Selfie / Pic</span>
+            <input
+              id="bf-img"
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleQuickUploadPic(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#a0e8ff]/75 bg-[#091318]/95 px-3 py-1.5 text-xs font-medium text-[#a0e8ff] transition-colors hover:bg-[#a0e8ff]/15 whitespace-nowrap shrink-0">
+            <Music className="h-3.5 w-3.5" />
+            <span>Load Local MP3</span>
+            <input
+              id="bf-mp3"
+              type="file"
+              accept="audio/mp3,audio/mpeg,audio/wav,audio/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleUploadUserSong(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+      )}
+
       {/* Unified Collapsible Bottom Control Dock */}
       <BottomControlDock
         sceneState={sceneState}
@@ -923,6 +1321,23 @@ export default function App() {
         onToggleCrown={() => setShowCrown((prev) => !prev)}
         onToggleFins={() => setShowFins((prev) => !prev)}
         onToggleRosNodeMode={handleToggleRosNodeMode}
+        onToggleSantaMode={handleToggleSantaMode}
+        onToggleInstrumentMesh={() => setInstrumentMesh((prev) => !prev)}
+        onToggleInstrumentWireframe={() => setInstrumentWireframe((prev) => !prev)}
+        onChangeInstrumentStyle={setInstrumentStyle}
+        onChangeWireframeOverlay={setWireframeOverlay}
+        onToggleWireReliefMesh={() => setWireReliefMesh((prev) => !prev)}
+        onToggleMandelbulbShell={() => setMandelbulbShell((prev) => !prev)}
+        onToggleTuning432Hz={() => setTuning432Hz((prev) => !prev)}
+        onToggleFlowTouch={() => setFlowTouch((prev) => !prev)}
+        onToggleDragon9Clock={() => setDragon9Clock((prev) => !prev)}
+        onChangeSpectralExpression={setSpectralExpression}
+        onTriggerCuckoo={handleTriggerCuckoo}
+        onToggleDivineApex={handleToggleDivineApex}
+        onTriggerBookfaceIt={handleTriggerBookfaceIt}
+        onUploadUserSong={handleUploadUserSong}
+        onToggleUserSong={handleToggleUserSong}
+        onClearUserSong={handleClearUserSong}
         onChangeDanceStyle={setDanceStyle}
         onToggleDance={() => setIsDancing((prev) => !prev)}
         onToggleAudio={handleToggleAudio}
@@ -944,6 +1359,10 @@ export default function App() {
         onChangeFaceAbstraction={(val) =>
           setPrivacyShield((prev) => ({ ...prev, faceAbstraction: val }))
         }
+        onToggleGlitchFx={() => setGlitchFx((prev) => !prev)}
+        onToggleStereoVr={() => setStereoVr((prev) => !prev)}
+        onChangeVrEyeSep={setVrEyeSep}
+        onChangeVrConvergence={setVrConvergence}
         onPurgeSelfie={handlePurgeSelfie}
       />
 
